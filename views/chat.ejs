@@ -475,7 +475,9 @@
 
     <script>
 
-        const POLL_INTERVAL = 3000;
+        const POLL_MIN = 3000;      // while the chat is active
+        const POLL_MAX = 15000;     // when nothing new has arrived for a while
+        const POLL_BACKOFF = 1.5;   // slow down by this factor per empty check
 
         const usernameOverlay = document.getElementById("usernameOverlay");
         const usernameInput = document.getElementById("usernameInput");
@@ -708,9 +710,10 @@
 
         setInterval(updateCountdown, 1000);
 
+        // Returns how many new messages arrived, or -1 if the request failed / was skipped.
         async function fetchMessages() {
 
-            if (polling) return;
+            if (polling) return -1;
             polling = true;
 
             try {
@@ -739,23 +742,66 @@
                     }
                 }
 
+                const newCount = messages.filter((m) => !seenIds.has(m.id)).length;
+
                 messages.forEach(displayMessage);
                 connectionStatus.textContent = "Connected";
 
+                return newCount;
+
             } catch (err) {
                 connectionStatus.textContent = "Reconnecting...";
+                return -1;
             } finally {
                 polling = false;
             }
         }
 
-        fetchMessages();
-        setInterval(() => {
-            if (!document.hidden) fetchMessages();
-        }, POLL_INTERVAL);
+        // Adaptive polling: check every 3s while the chat is active, slowing
+        // down to every 15s when it's quiet. Hidden tabs don't poll at all.
+
+        let pollDelay = POLL_MIN;
+        let pollTimer = null;
+
+        function schedulePoll(delay) {
+            clearTimeout(pollTimer);
+            pollTimer = setTimeout(pollLoop, delay);
+        }
+
+        async function pollLoop() {
+            if (document.hidden) return; // resumes on visibilitychange
+
+            const newCount = await fetchMessages();
+
+            if (newCount > 0) {
+                pollDelay = POLL_MIN;
+            } else if (newCount === 0) {
+                pollDelay = Math.min(Math.round(pollDelay * POLL_BACKOFF), POLL_MAX);
+            }
+            // on error, keep the current delay
+
+            schedulePoll(pollDelay);
+        }
+
+        // Something happened (typing, sending, tab focused): poll fast again.
+        function speedUpPolling(immediately = false) {
+            pollDelay = POLL_MIN;
+            schedulePoll(immediately ? 0 : POLL_MIN);
+        }
+
+        pollLoop();
 
         document.addEventListener("visibilitychange", () => {
-            if (!document.hidden) fetchMessages();
+            if (document.hidden) {
+                clearTimeout(pollTimer);
+            } else {
+                speedUpPolling(true);
+            }
+        });
+
+        messageInput.addEventListener("input", () => {
+            // Only reschedule if we'd backed off, so typing doesn't keep delaying polls.
+            if (pollDelay > POLL_MIN) speedUpPolling();
         });
 
 
@@ -787,6 +833,7 @@
                 displayMessage(data);
                 messageInput.value = "";
                 saveSession(username); // keep the session alive while chatting
+                speedUpPolling();      // expect replies
 
             } catch (err) {
                 alert("Could not send message. Check your connection.");

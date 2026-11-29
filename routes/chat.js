@@ -1,8 +1,11 @@
 const express = require("express");
 const router = express.Router();
 
+const crypto = require("crypto");
+
 const {
     TIMEZONE,
+    RATE_LIMIT_SECONDS,
     getMessages,
     addMessage,
     getOldestId,
@@ -12,6 +15,23 @@ const {
 const mod = require("../lib/modAuth");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Hashed client IP for rate limiting, so raw IPs are never stored.
+ * On Vercel, x-real-ip / x-forwarded-for are set by Vercel's edge (not the client).
+ */
+function clientIpHash(req) {
+    const ip =
+        req.headers["x-real-ip"] ||
+        (req.headers["x-forwarded-for"] || "").split(",")[0].trim() ||
+        req.socket.remoteAddress ||
+        "unknown";
+
+    return crypto.createHash("sha256")
+        .update("chat-rate-limit:" + ip)
+        .digest("hex")
+        .slice(0, 32);
+}
 
 /**
  * GET /chat
@@ -66,7 +86,15 @@ router.post("/messages", async (req, res) => {
     }
 
     try {
-        const saved = await addMessage(username, message);
+        const saved = await addMessage(username, message, clientIpHash(req));
+
+        if (!saved) {
+            res.set("Retry-After", String(RATE_LIMIT_SECONDS));
+            return res.status(429).json({
+                error: "You're sending messages too fast. Wait a few seconds and try again."
+            });
+        }
+
         res.status(201).json(saved);
     } catch (err) {
         console.error("Failed to save message:", err);
