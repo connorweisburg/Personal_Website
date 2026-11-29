@@ -259,6 +259,31 @@
             margin-top: 6px;
         }
 
+        /* Daily reset notice */
+
+        .reset-bar {
+            display: flex;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 4px 12px;
+            padding: 8px 20px;
+            background: #f7f7f7;
+            border-bottom: 1px solid #e5e5e5;
+            font-size: 12px;
+            color: #666;
+        }
+
+        .reset-bar strong {
+            font-variant-numeric: tabular-nums;
+            color: #222;
+        }
+
+        .overlay-note {
+            font-size: 12px;
+            color: #888;
+            line-height: 1.5;
+        }
+
         .mod-bar {
             display: flex;
             justify-content: space-between;
@@ -324,6 +349,11 @@
             <h2>Welcome to Chat</h2>
 
             <p>Choose a username to join the conversation.</p>
+
+            <p class="overlay-note">
+                Heads up: this chat isn't permanent. All messages are deleted
+                every day at midnight (Pacific time).
+            </p>
 
             <input
                 type="text"
@@ -392,6 +422,14 @@
                 <div class="status" id="connectionStatus">Connecting...</div>
             </div>
 
+        </div>
+
+
+        <!-- Daily reset notice + countdown -->
+
+        <div class="reset-bar" id="resetBar">
+            <span>Messages are deleted every day at midnight <span id="resetZone"></span>.</span>
+            <span>Next reset in <strong id="resetCountdown">--:--:--</strong></span>
         </div>
 
 
@@ -620,6 +658,56 @@
             }
         }
 
+        // Daily reset countdown
+
+        const resetZone = document.getElementById("resetZone");
+        const resetCountdown = document.getElementById("resetCountdown");
+
+        let nextResetMs = null;
+        let clockOffsetMs = 0; // server clock minus this device's clock
+
+        function setResetTime(isoString, timeZone) {
+            const ms = Date.parse(isoString);
+            if (Number.isNaN(ms) || ms === nextResetMs) return;
+            nextResetMs = ms;
+
+            // e.g. "PST" / "PDT"
+            try {
+                const zone = new Intl.DateTimeFormat("en-US", {
+                    timeZone,
+                    timeZoneName: "short"
+                }).formatToParts(new Date(ms)).find((p) => p.type === "timeZoneName");
+                if (zone) resetZone.textContent = "(" + zone.value + ")";
+            } catch (e) { /* unknown zone: leave blank */ }
+
+            updateCountdown();
+        }
+
+        function updateCountdown() {
+            if (nextResetMs === null) return;
+
+            const remaining = nextResetMs - (Date.now() + clockOffsetMs);
+
+            if (remaining <= 0) {
+                // Midnight: wipe the screen, then pick up the new reset time.
+                nextResetMs = null;
+                resetCountdown.textContent = "00:00:00";
+                resetMessages("Messages were cleared for the new day.");
+                setTimeout(fetchMessages, 1500); // give the server a moment
+                return;
+            }
+
+            const totalSeconds = Math.floor(remaining / 1000);
+            const h = Math.floor(totalSeconds / 3600);
+            const m = Math.floor((totalSeconds % 3600) / 60);
+            const s = totalSeconds % 60;
+
+            resetCountdown.textContent =
+                [h, m, s].map((n) => String(n).padStart(2, "0")).join(":");
+        }
+
+        setInterval(updateCountdown, 1000);
+
         async function fetchMessages() {
 
             if (polling) return;
@@ -629,7 +717,12 @@
                 const res = await fetch("/chat/messages?after=" + lastId, { cache: "no-store" });
                 if (!res.ok) throw new Error("HTTP " + res.status);
 
-                const { messages, oldestId } = await res.json();
+                const { messages, oldestId, resetAt, timeZone, serverTime } = await res.json();
+
+                const serverMs = Date.parse(serverTime);
+                if (!Number.isNaN(serverMs)) clockOffsetMs = serverMs - Date.now();
+
+                setResetTime(resetAt, timeZone);
 
                 if (!loadedHistory) {
                     messagesContainer.innerHTML = "";
@@ -642,7 +735,7 @@
                 if (shownIds.length > 0) {
                     const oldestShown = Math.min(...shownIds);
                     if (oldestId === null || oldestId > oldestShown) {
-                        resetMessages("The chat was cleared by a moderator.");
+                        resetMessages("The chat was cleared.");
                     }
                 }
 

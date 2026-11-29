@@ -1,7 +1,14 @@
 const express = require("express");
 const router = express.Router();
 
-const { getMessages, addMessage, getOldestId, clearMessages } = require("../lib/database");
+const {
+    TIMEZONE,
+    getMessages,
+    addMessage,
+    getOldestId,
+    getNextReset,
+    clearMessages
+} = require("../lib/database");
 const mod = require("../lib/modAuth");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -16,9 +23,10 @@ router.get("/", (req, res) => {
 
 /**
  * GET /chat/messages?after=<id>
- * returns { messages, oldestId }
- *   messages: newer than <id> (or the latest 50 if omitted)
+ * returns { messages, oldestId, resetAt, timeZone }
+ *   messages: today's messages newer than <id> (or the latest 50 if omitted)
  *   oldestId: lowest id still stored, so clients can detect a cleared chat
+ *   resetAt:  ISO time of the next daily wipe (midnight in timeZone)
  */
 router.get("/messages", async (req, res) => {
     const after = Number.parseInt(req.query.after, 10);
@@ -29,7 +37,13 @@ router.get("/messages", async (req, res) => {
             getOldestId()
         ]);
         res.set("Cache-Control", "no-store");
-        res.json({ messages, oldestId });
+        res.json({
+            messages,
+            oldestId,
+            resetAt: getNextReset().toISOString(),
+            serverTime: new Date().toISOString(),
+            timeZone: TIMEZONE
+        });
     } catch (err) {
         console.error("Failed to load messages:", err);
         res.status(500).json({ error: "Could not load messages." });
