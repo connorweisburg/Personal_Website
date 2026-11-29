@@ -49,9 +49,61 @@
             font-size: 20px;
         }
 
-        .username-display {
-            font-size: 13px;
+        /* User menu (dropdown under the username) */
+
+        .user-menu {
+            position: relative;
+            text-align: right;
+        }
+
+        .user-menu-toggle {
+            padding: 2px 0;
+            background: none;
             color: #ccc;
+            font-size: 13px;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .user-menu-toggle:hover,
+        .user-menu-toggle[aria-expanded="true"] {
+            background: none;
+            color: white;
+        }
+
+        .user-menu-toggle[hidden] {
+            display: none;
+        }
+
+        .user-menu-toggle .caret {
+            font-size: 10px;
+        }
+
+        .user-menu-dropdown {
+            position: absolute;
+            right: 0;
+            top: calc(100% + 6px);
+            min-width: 170px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 6px 20px rgba(0,0,0,0.18);
+            padding: 6px;
+            z-index: 5;
+        }
+
+        .user-menu-dropdown button {
+            width: 100%;
+            text-align: left;
+            padding: 9px 12px;
+            background: none;
+            color: #222;
+            font-size: 14px;
+        }
+
+        .user-menu-dropdown button:hover,
+        .user-menu-dropdown button:focus-visible {
+            background: #f0f0f0;
         }
 
         .messages {
@@ -229,7 +281,25 @@
             <h1>Chatroom</h1>
 
             <div>
-                <div class="username-display" id="usernameDisplay"></div>
+                <div class="user-menu" id="userMenu">
+                    <button
+                        type="button"
+                        class="user-menu-toggle"
+                        id="userMenuToggle"
+                        aria-haspopup="true"
+                        aria-expanded="false"
+                        hidden
+                    >
+                        <span id="usernameDisplay"></span>
+                        <span class="caret" aria-hidden="true">▾</span>
+                    </button>
+
+                    <div class="user-menu-dropdown hidden" id="userMenuDropdown" role="menu">
+                        <button type="button" role="menuitem" id="changeUsernameButton">
+                            Change username
+                        </button>
+                    </div>
+                </div>
                 <div class="status" id="connectionStatus">Connecting...</div>
             </div>
 
@@ -274,6 +344,9 @@
         const joinButton = document.getElementById("joinButton");
 
         const usernameDisplay = document.getElementById("usernameDisplay");
+        const userMenuToggle = document.getElementById("userMenuToggle");
+        const userMenuDropdown = document.getElementById("userMenuDropdown");
+        const changeUsernameButton = document.getElementById("changeUsernameButton");
         const connectionStatus = document.getElementById("connectionStatus");
 
         const messagesContainer = document.getElementById("messages");
@@ -325,9 +398,15 @@
             saveSession(username);
 
             usernameDisplay.textContent = "@" + username;
+            userMenuToggle.hidden = false;
             usernameOverlay.classList.add("hidden");
 
             joined = true;
+
+            // Re-highlight "own" messages for the (possibly new) name
+            messagesContainer.querySelectorAll(".message").forEach((el) => {
+                el.classList.toggle("own", el.dataset.username === username);
+            });
 
             messageInput.disabled = false;
             sendButton.disabled = false;
@@ -339,6 +418,42 @@
         usernameInput.addEventListener("keydown", (e) => {
             if (e.key === "Enter") joinChat();
         });
+
+        // User menu dropdown
+
+        function setMenuOpen(open) {
+            userMenuDropdown.classList.toggle("hidden", !open);
+            userMenuToggle.setAttribute("aria-expanded", String(open));
+        }
+
+        userMenuToggle.addEventListener("click", (e) => {
+            e.stopPropagation();
+            setMenuOpen(userMenuDropdown.classList.contains("hidden"));
+        });
+
+        document.addEventListener("click", (e) => {
+            if (!userMenuDropdown.contains(e.target)) setMenuOpen(false);
+        });
+
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") setMenuOpen(false);
+        });
+
+        changeUsernameButton.addEventListener("click", () => {
+            setMenuOpen(false);
+
+            joined = false;
+            localStorage.removeItem(STORAGE_KEY);
+
+            messageInput.disabled = true;
+            sendButton.disabled = true;
+
+            usernameInput.value = username;
+            usernameOverlay.classList.remove("hidden");
+            usernameInput.focus();
+            usernameInput.select();
+        });
+
 
         // Still within the 2-hour window? Skip the prompt.
         if (username) {
@@ -357,6 +472,7 @@
 
             const messageElement = document.createElement("div");
             messageElement.className = "message";
+            messageElement.dataset.username = message.username;
 
             if (message.username === username) {
                 messageElement.classList.add("own");
