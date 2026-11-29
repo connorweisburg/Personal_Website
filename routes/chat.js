@@ -1,7 +1,10 @@
 const express = require("express");
 const router = express.Router();
 
-const { getMessages, addMessage } = require("../lib/database");
+const { getMessages, addMessage, getOldestId, clearMessages } = require("../lib/database");
+const mod = require("../lib/modAuth");
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * GET /chat
@@ -13,15 +16,20 @@ router.get("/", (req, res) => {
 
 /**
  * GET /chat/messages?after=<id>
- * returns messages newer than <id> (or the latest 50 if omitted)
+ * returns { messages, oldestId }
+ *   messages: newer than <id> (or the latest 50 if omitted)
+ *   oldestId: lowest id still stored, so clients can detect a cleared chat
  */
 router.get("/messages", async (req, res) => {
     const after = Number.parseInt(req.query.after, 10);
 
     try {
-        const messages = await getMessages(Number.isInteger(after) && after > 0 ? after : 0);
+        const [messages, oldestId] = await Promise.all([
+            getMessages(Number.isInteger(after) && after > 0 ? after : 0),
+            getOldestId()
+        ]);
         res.set("Cache-Control", "no-store");
-        res.json(messages);
+        res.json({ messages, oldestId });
     } catch (err) {
         console.error("Failed to load messages:", err);
         res.status(500).json({ error: "Could not load messages." });
@@ -50,6 +58,54 @@ router.post("/messages", async (req, res) => {
         console.error("Failed to save message:", err);
         res.status(500).json({ error: "Could not send message." });
     }
+});
+
+/**
+ * DELETE /chat/messages  (moderator only)
+ * wipes the whole chat from the database
+ */
+router.delete("/messages", mod.requireModerator, async (req, res) => {
+    try {
+        const deleted = await clearMessages();
+        res.json({ deleted });
+    } catch (err) {
+        console.error("Failed to clear messages:", err);
+        res.status(500).json({ error: "Could not clear chat." });
+    }
+});
+
+/* --------------------
+   MODERATOR SESSION
+---------------------*/
+
+// GET /chat/mod  ->  { moderator: true|false }
+router.get("/mod", (req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json({ moderator: mod.isModerator(req) });
+});
+
+// POST /chat/mod/login  { username, password }
+router.post("/mod/login", async (req, res) => {
+    const username = typeof req.body?.username === "string" ? req.body.username : "";
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+
+    if (!mod.isConfigured()) {
+        return res.status(503).json({ error: "Moderator login is not set up." });
+    }
+
+    if (!mod.checkCredentials(username, password)) {
+        await sleep(1000); // slow down password guessing
+        return res.status(401).json({ error: "Invalid credentials." });
+    }
+
+    mod.setSessionCookie(res);
+    res.json({ moderator: true });
+});
+
+// POST /chat/mod/logout
+router.post("/mod/logout", (req, res) => {
+    mod.clearSessionCookie(res);
+    res.json({ moderator: false });
 });
 
 module.exports = router;

@@ -227,6 +227,74 @@
             width: 100%;
         }
 
+        /* Moderator */
+
+        .mod-trigger {
+            cursor: text; /* don't give the secret away */
+        }
+
+        .mod-overlay {
+            z-index: 20;
+        }
+
+        .mod-overlay input {
+            margin: 6px 0;
+        }
+
+        .mod-overlay button[type="submit"] {
+            margin-top: 10px;
+        }
+
+        .mod-error {
+            color: #c0392b;
+            font-size: 13px;
+            margin-top: 6px;
+        }
+
+        .link-button,
+        .link-button:hover {
+            background: none;
+            color: #777;
+            font-size: 13px;
+            margin-top: 6px;
+        }
+
+        .mod-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 20px;
+            background: #fff4e5;
+            border-bottom: 1px solid #f0d9b5;
+            font-size: 13px;
+            color: #8a5a00;
+        }
+
+        .mod-bar-actions {
+            display: flex;
+            gap: 8px;
+        }
+
+        .mod-bar button {
+            padding: 6px 12px;
+            font-size: 13px;
+        }
+
+        .mod-bar .danger {
+            background: #c0392b;
+        }
+
+        .mod-bar .danger:hover {
+            background: #a93226;
+        }
+
+        .mod-bar .secondary,
+        .mod-bar .secondary:hover {
+            background: none;
+            color: #8a5a00;
+        }
+
         .hidden {
             display: none;
         }
@@ -272,13 +340,34 @@
     </div>
 
 
+    <!-- Moderator Login (opened by clicking the "t" in Chatroom) -->
+
+    <div class="username-overlay mod-overlay hidden" id="modOverlay">
+
+        <form class="username-box" id="modLoginForm" autocomplete="off">
+
+            <h2>Moderator</h2>
+
+            <input type="text" id="modUsername" placeholder="Username" required>
+            <input type="password" id="modPassword" placeholder="Password" required>
+
+            <div class="mod-error hidden" id="modError"></div>
+
+            <button type="submit" id="modLoginButton">Log in</button>
+            <button type="button" class="link-button" id="modCancel">Cancel</button>
+
+        </form>
+
+    </div>
+
+
     <!-- Chat Interface -->
 
     <div class="chat-container">
 
         <div class="chat-header">
 
-            <h1>Chatroom</h1>
+            <h1>Cha<span class="mod-trigger" id="modTrigger">t</span>room</h1>
 
             <div>
                 <div class="user-menu" id="userMenu">
@@ -303,6 +392,17 @@
                 <div class="status" id="connectionStatus">Connecting...</div>
             </div>
 
+        </div>
+
+
+        <!-- Shown only to a logged-in moderator -->
+
+        <div class="mod-bar hidden" id="modBar">
+            <span>Moderator mode</span>
+            <div class="mod-bar-actions">
+                <button type="button" class="danger" id="clearChatButton">Clear entire chat</button>
+                <button type="button" class="secondary" id="modLogoutButton">Log out</button>
+            </div>
         </div>
 
 
@@ -507,6 +607,19 @@
 
         // Load history, then poll for new messages
 
+        function resetMessages(notice) {
+            messagesContainer.innerHTML = "";
+            seenIds.clear();
+            lastId = 0;
+
+            if (notice) {
+                const el = document.createElement("div");
+                el.style.cssText = "text-align:center;color:#aaa;font-size:13px;";
+                el.textContent = notice;
+                messagesContainer.appendChild(el);
+            }
+        }
+
         async function fetchMessages() {
 
             if (polling) return;
@@ -516,11 +629,21 @@
                 const res = await fetch("/chat/messages?after=" + lastId, { cache: "no-store" });
                 if (!res.ok) throw new Error("HTTP " + res.status);
 
-                const messages = await res.json();
+                const { messages, oldestId } = await res.json();
 
                 if (!loadedHistory) {
                     messagesContainer.innerHTML = "";
                     loadedHistory = true;
+                }
+
+                // Detect a moderator clear: everything we're showing is gone
+                // from the database (table empty, or oldest id is past ours).
+                const shownIds = [...seenIds];
+                if (shownIds.length > 0) {
+                    const oldestShown = Math.min(...shownIds);
+                    if (oldestId === null || oldestId > oldestShown) {
+                        resetMessages("The chat was cleared by a moderator.");
+                    }
                 }
 
                 messages.forEach(displayMessage);
@@ -577,6 +700,127 @@
             } finally {
                 sendButton.disabled = false;
                 messageInput.focus();
+            }
+        });
+
+
+        // Moderator
+
+        const modTrigger = document.getElementById("modTrigger");
+        const modOverlay = document.getElementById("modOverlay");
+        const modLoginForm = document.getElementById("modLoginForm");
+        const modUsername = document.getElementById("modUsername");
+        const modPassword = document.getElementById("modPassword");
+        const modError = document.getElementById("modError");
+        const modLoginButton = document.getElementById("modLoginButton");
+        const modCancel = document.getElementById("modCancel");
+        const modBar = document.getElementById("modBar");
+        const clearChatButton = document.getElementById("clearChatButton");
+        const modLogoutButton = document.getElementById("modLogoutButton");
+
+        function setModerator(isMod) {
+            modBar.classList.toggle("hidden", !isMod);
+        }
+
+        function closeModLogin() {
+            modOverlay.classList.add("hidden");
+            modLoginForm.reset();
+            modError.classList.add("hidden");
+        }
+
+        // The cookie is httpOnly, so ask the server whether we're logged in.
+        fetch("/chat/mod", { cache: "no-store" })
+            .then((res) => res.json())
+            .then((data) => setModerator(Boolean(data.moderator)))
+            .catch(() => {});
+
+        modTrigger.addEventListener("click", () => {
+            modOverlay.classList.remove("hidden");
+            modUsername.focus();
+        });
+
+        modCancel.addEventListener("click", closeModLogin);
+
+        modOverlay.addEventListener("click", (e) => {
+            if (e.target === modOverlay) closeModLogin();
+        });
+
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && !modOverlay.classList.contains("hidden")) closeModLogin();
+        });
+
+        modLoginForm.addEventListener("submit", async (e) => {
+
+            e.preventDefault();
+
+            modLoginButton.disabled = true;
+            modError.classList.add("hidden");
+
+            try {
+                const res = await fetch("/chat/mod/login", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        username: modUsername.value,
+                        password: modPassword.value
+                    })
+                });
+
+                const data = await res.json();
+
+                if (!res.ok) {
+                    modError.textContent = data.error || "Login failed.";
+                    modError.classList.remove("hidden");
+                    modPassword.value = "";
+                    modPassword.focus();
+                    return;
+                }
+
+                closeModLogin();
+                setModerator(true);
+
+            } catch (err) {
+                modError.textContent = "Could not reach the server.";
+                modError.classList.remove("hidden");
+            } finally {
+                modLoginButton.disabled = false;
+            }
+        });
+
+        modLogoutButton.addEventListener("click", async () => {
+            try {
+                await fetch("/chat/mod/logout", { method: "POST" });
+            } catch (err) { /* cookie expires on its own anyway */ }
+            setModerator(false);
+        });
+
+        clearChatButton.addEventListener("click", async () => {
+
+            if (!confirm("Delete EVERY message for everyone? This can't be undone.")) return;
+
+            clearChatButton.disabled = true;
+
+            try {
+                const res = await fetch("/chat/messages", { method: "DELETE" });
+                const data = await res.json();
+
+                if (res.status === 401) {
+                    setModerator(false);
+                    alert("Your moderator session expired. Log in again.");
+                    return;
+                }
+
+                if (!res.ok) {
+                    alert(data.error || "Could not clear chat.");
+                    return;
+                }
+
+                resetMessages("Chat cleared.");
+
+            } catch (err) {
+                alert("Could not reach the server.");
+            } finally {
+                clearChatButton.disabled = false;
             }
         });
 
