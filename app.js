@@ -58,18 +58,18 @@ app.get("/other", (req, res) => {
 // SHOP ROUTES (NEW)
 app.use("/shop", require("./routes/shop"));
 
+// CHAT ROUTES (Neon-backed)
+app.use("/chat", require("./routes/chat"));
+
 /* -------------------- */
 
-
-
-
-// if (process.env.NODE_ENV !== "production") {
-//     const PORT = 3000;
-
-//     app.listen(PORT, () => {
-//         console.log(`Server running at http://localhost:${PORT}`);
-//     });
-// }
-
+// Only listen when run directly (npm start / npm run dev).
+// On Vercel, api/index.js imports the app and Vercel handles requests.
+if (require.main === module) {
+    const PORT = process.env.PORT || 3000;
+    app.listen(PORT, () => {
+        console.log(`Server running at http://localhost:${PORT}`);
+    });
+}
 
 module.exports = app;

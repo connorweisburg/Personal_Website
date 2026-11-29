@@ -4,8 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "start": "node app.js",
-    "dev": "nodemon app.js"
+    "start": "node server.js",
+    "dev": "nodemon server.js"
   },
   "keywords": [],
   "author": "",
@@ -19,6 +19,7 @@
     "grey-matter": "^0.0.0",
     "marked": "^4.3.0",
     "marker": "^0.1.2",
+    "pg": "^8.23.1",
     "stripe": "^22.3.0"
   },
   "devDependencies": {
