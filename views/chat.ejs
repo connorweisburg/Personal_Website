@@ -281,7 +281,31 @@
         const messageForm = document.getElementById("messageForm");
         const sendButton = document.getElementById("sendButton");
 
-        let username = localStorage.getItem("chatUsername") || "";
+        // Remembered username expires after 2 hours (extended each time you send).
+        const USERNAME_TTL_MS = 2 * 60 * 60 * 1000;
+        const STORAGE_KEY = "chatSession";
+
+        function saveSession(name) {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                username: name,
+                expiresAt: Date.now() + USERNAME_TTL_MS
+            }));
+        }
+
+        function loadSession() {
+            try {
+                const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+                if (saved && saved.username && saved.expiresAt > Date.now()) {
+                    return saved.username;
+                }
+            } catch (e) { /* ignore bad data */ }
+            localStorage.removeItem(STORAGE_KEY);
+            return "";
+        }
+
+        localStorage.removeItem("chatUsername"); // old non-expiring key
+
+        let username = loadSession();
         let joined = false;
         let lastId = 0;
         let loadedHistory = false;
@@ -298,7 +322,7 @@
             if (!chosenName || chosenName.length > 24) return;
 
             username = chosenName;
-            localStorage.setItem("chatUsername", username);
+            saveSession(username);
 
             usernameDisplay.textContent = "@" + username;
             usernameOverlay.classList.add("hidden");
@@ -316,8 +340,10 @@
             if (e.key === "Enter") joinChat();
         });
 
+        // Still within the 2-hour window? Skip the prompt.
         if (username) {
             usernameInput.value = username;
+            joinChat();
         }
 
 
@@ -428,6 +454,7 @@
 
                 displayMessage(data);
                 messageInput.value = "";
+                saveSession(username); // keep the session alive while chatting
 
             } catch (err) {
                 alert("Could not send message. Check your connection.");
